@@ -1,28 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
-
-const SUBSCRIBERS_FILE = path.join(process.cwd(), "data", "subscribers.json");
-
-function getSubscribers(): string[] {
-  try {
-    if (fs.existsSync(SUBSCRIBERS_FILE)) {
-      const data = fs.readFileSync(SUBSCRIBERS_FILE, "utf8");
-      return JSON.parse(data);
-    }
-  } catch {
-    // Return empty array on error
-  }
-  return [];
-}
-
-function saveSubscribers(subscribers: string[]) {
-  const dir = path.dirname(SUBSCRIBERS_FILE);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  fs.writeFileSync(SUBSCRIBERS_FILE, JSON.stringify(subscribers, null, 2));
-}
 
 export async function POST(request: NextRequest) {
   try {
@@ -43,21 +19,44 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const subscribers = getSubscribers();
-
-    if (subscribers.includes(email.toLowerCase())) {
+    const apiKey = process.env.BUTTONDOWN_API_KEY;
+    if (!apiKey) {
+      console.error("BUTTONDOWN_API_KEY is not set");
       return NextResponse.json(
-        { message: "You're already subscribed!" },
+        { error: "Newsletter service is not configured." },
+        { status: 500 }
+      );
+    }
+
+    const res = await fetch("https://api.buttondown.com/v1/subscribers", {
+      method: "POST",
+      headers: {
+        Authorization: `Token ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email_address: email }),
+    });
+
+    if (res.status === 201) {
+      return NextResponse.json(
+        { message: "Thanks for subscribing! Check your email to confirm." },
         { status: 200 }
       );
     }
 
-    subscribers.push(email.toLowerCase());
-    saveSubscribers(subscribers);
+    if (res.status === 400) {
+      const data = await res.json();
+      if (JSON.stringify(data).includes("already")) {
+        return NextResponse.json(
+          { message: "You're already subscribed!" },
+          { status: 200 }
+        );
+      }
+    }
 
     return NextResponse.json(
-      { message: "Thanks for subscribing!" },
-      { status: 200 }
+      { error: "Something went wrong. Please try again." },
+      { status: 500 }
     );
   } catch {
     return NextResponse.json(
